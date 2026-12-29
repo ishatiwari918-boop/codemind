@@ -25,7 +25,7 @@ const label = c => `${c.file} [${c.name}] ${c.startLine}-${c.endLine}`;
 
 
 export async function buildIndex(folder) {
-  const files = walk(folder);
+   const files = walk(folder).filter((f) => !/(auth|cache|router)\.js$/.test(f));
   const chunks = [];
   for (const f of files) {
     const modified = fs.statSync(f).mtime;
