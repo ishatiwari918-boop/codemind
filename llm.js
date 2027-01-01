@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { llm } from "./tracing.js";
+
 const MODEL = "qwen/qwen3.8-27b";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -36,19 +38,34 @@ async function callGroq(systemPrompt, userPrompt) {
     err.code = response.status;
     throw err;
   }
-  return data.choices[0].message.content;
+  return data;
 }
 
-export async function askLLM(systemPrompt, userPrompt) {
+export async function askLLM(systemPrompt, userPrompt, name = "llm-answer") {
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      return await callGroq(systemPrompt, userPrompt);
+      let content;
+      await llm(
+        name,
+        async () => {
+          const data = await callGroq(systemPrompt, userPrompt);
+          content = data.choices[0].message.content;
+          // Only the model name and token usage go to the trace, never the answer text.
+          return { model: data.model, usage: data.usage };
+        },
+        {
+          model: MODEL,
+          input: { system_chars: systemPrompt.length, user_chars: userPrompt.length },
+          metadata: { attempt },
+        }
+      );
+      return content;
     } catch (err) {
       lastError = err;
       console.log(`[groq] attempt ${attempt} failed: ${err.message.slice(0, 120)}`);
       const retryable = err.code === 503 || err.code === 429 || err.name === "TimeoutError";
-      if (!retryable) throw err; 
+      if (!retryable) throw err;
       await sleep(attempt * 2000);
     }
   }
