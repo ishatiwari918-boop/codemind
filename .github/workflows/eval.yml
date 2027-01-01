@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Compare retrieval quality with the base branch
-        uses: ishatiwari918-boop/agenttrace/action@main
+        uses: ishatiwari918-boop/AgentTrace/action@v1
         with:
           eval-command: tsx eval/agenttrace.mjs
           install-command: npm ci
