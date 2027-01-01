@@ -7,6 +7,7 @@ import { search } from "./search.js";
 import { askLLM } from "./llm.js";
 import { routeQuestion } from "./router.js";
 import { filterChunks } from "./corrective.js";
+import { trace } from "./tracing.js";
 
 const K = { simple: 3, complex: 8 };
 
@@ -44,7 +45,16 @@ export async function buildIndex(folder) {
 
 
 async function retrieve(chunks, question, route) {
-  const found = await search(chunks, question, K[route]);
+  let found;
+  await trace(
+    "hybrid-search",
+    async () => {
+      found = await search(chunks, question, K[route]);
+      return { returned: found.length, top: found.slice(0, 3).map(label) };
+    },
+    { kind: "retrieval", input: { question, k: K[route] } }
+  );
+
   console.log(`\nSearch returned ${found.length} chunks:`);
   found.forEach(c =>
     console.log(
@@ -54,7 +64,17 @@ async function retrieve(chunks, question, route) {
     )
   );
 
-  const { kept, dropped } = filterChunks(found);
+  let filtered;
+  await trace(
+    "corrective-filter",
+    async () => {
+      filtered = filterChunks(found);
+      return { kept: filtered.kept.length, dropped: filtered.dropped };
+    },
+    { kind: "tool" }
+  );
+
+  const { kept, dropped } = filtered;
   console.log(`\nCorrective filter: kept ${kept.length}, dropped ${dropped}`);
   kept.forEach(c =>
     console.log(c.finalScore.toFixed(3), c.stale ? "(stale)" : "(fresh)", label(c))
@@ -70,25 +90,73 @@ async function generate(kept, question) {
         `[Source ${i + 1}: ${c.file}, ${c.name}, lines ${c.startLine}-${c.endLine}]\n${c.text}`
     )
     .join("\n\n");
-  return askLLM(SYSTEM_PROMPT, `Context:\n${context}\n\nQuestion: ${question}`);
+  return askLLM(
+    SYSTEM_PROMPT,
+    `Context:\n${context}\n\nQuestion: ${question}`,
+    "llm-answer"
+  );
 }
 
-export async function answerQuestion(question, getChunks) {
-  const route = await routeQuestion(question);
+async function runPipeline(question, getChunks) {
+  let route;
+  await trace(
+    "route-question",
+    async () => {
+      route = await routeQuestion(question);
+      return { route };
+    },
+    { input: { question } }
+  );
   console.log("Route:", route);
 
   if (route === "general") {
     const answer = await askLLM(
       "You are a helpful programming assistant. Be concise. Write plain text without markdown.",
-      question
+      question,
+      "llm-general"
     );
     return { route, answer, sources: [] };
   }
 
-  const chunks = await getChunks();
-  const kept = await retrieve(chunks, question, route);
+  let chunks;
+  await trace(
+    "load-chunks",
+    async () => {
+      chunks = await getChunks();
+      return { chunks: chunks.length };
+    },
+    { kind: "tool" }
+  );
+
+  let kept;
+  await trace(
+    "retrieve-chunks",
+    async () => {
+      kept = await retrieve(chunks, question, route);
+      return { kept: kept.length, sources: kept.map(label) };
+    },
+    { kind: "retrieval", input: { question, route } }
+  );
+
   if (kept.length === 0) {
     return { route, answer: "I could not find this in the codebase.", sources: [] };
   }
   return { route, answer: await generate(kept, question), sources: kept };
+}
+
+export async function answerQuestion(question, getChunks) {
+  let result;
+  await trace(
+    "answer-question",
+    async () => {
+      result = await runPipeline(question, getChunks);
+      return {
+        route: result.route,
+        sources: result.sources.length,
+        answer_chars: result.answer.length,
+      };
+    },
+    { input: { question } }
+  );
+  return result;
 }

@@ -14,7 +14,7 @@ export async function routeQuestion(question) {
   const mustRetrieve = PROJECT_HINT.test(question);
 
   try {
-    const reply = await askLLM(ROUTER_PROMPT, `Question: ${question}`);
+    const reply = await askLLM(ROUTER_PROMPT, `Question: ${question}`, "llm-route");
     const word = reply.trim().toLowerCase();
     if (word.includes("complex")) return "complex";
     if (word.includes("general")) return mustRetrieve ? "simple" : "general";
